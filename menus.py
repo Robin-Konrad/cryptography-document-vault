@@ -1,7 +1,8 @@
 """Terminal menus and navigation for the Secure Document Vault."""
 
 from auth import login, register
-from crypto import decrypt_document, encrypt_document, sign_document, verify_signature
+from crypto import decrypt_document, encrypt_document
+from transfers import send_document, receive_document
 from storage import list_documents
 from UserSession import UserSession
 import sys
@@ -17,13 +18,13 @@ def print_menu(options, title="Menu", input_text="Select an option: "):
 def user_menu(UserSession):
     """Display the actions available to a logged-in user."""
     options = [
-        "Upload and encrypt a document",
-        "List my documents",
-        "Download and decrypt a document",
-        "Sign a document",
-        "Verify a document signature",
-        "Logout",
-    ]
+    "Upload and encrypt a document",
+    "List my documents",
+    "Download and decrypt a document",
+    "Send a document",
+    "Received documents",
+    "Logout",
+]
 
     while True:
         choice = print_menu(
@@ -35,13 +36,13 @@ def user_menu(UserSession):
         if choice == "1":
             encrypt_document(UserSession)
         elif choice == "2":
-            list_documents(UserSession)
+            list_documents(UserSession.username) #userSession.username we should use
         elif choice == "3":
             decrypt_document(UserSession)
         elif choice == "4":
-            sign_document(UserSession)
+            send_document(UserSession)
         elif choice == "5":
-            verify_signature(UserSession)
+            receive_document(UserSession)
         elif choice == "6":
             print("Logged out.")
             return

@@ -1,36 +1,178 @@
-# Secure Document Vault — draft  (IN PROGRESS)
 
-A menu-based terminal prototype for a cryptography course project.
+# Secure Document Vault (IN PROGRESS)
 
-## Features in this draft
+A menu-based Python application for securely storing, signing, and exchanging encrypted documents between registered users.
 
-- Register and log in through a terminal menu.
-- Persist registered users in `data/users.json`.
-- Create a per-user document folder under `data/documents/`.
-- Show placeholder menu options for encryption, decryption, signing, and signature verification.
+## 1. Implemented Features
 
-## Requirements
+### User Authentication and Key Management (`auth.py`)
+
+- User registration and login using PBKDF2-HMAC-SHA256.
+- User information is stored in `data/users.json`.
+- Each user has a random AES-256 data key for encrypting personal documents.
+- The data key is encrypted using AES-GCM with a Key Encryption Key (KEK), derived from the user's password using PBKDF2 and a separate salt.
+- During registration, two independent 3072-bit RSA key pairs are generated:
+  - **Signing RSA pair:** for digital signatures (RSA-PSS).
+  - **Encryption RSA pair:** for asymmetric encryption (RSA-OAEP).
+- Both RSA private keys are serialized using PEM/PKCS8 and encrypted with `BestAvailableEncryption(KEK)`.
+- During login, the KEK is re-derived, the AES data key and both RSA private keys are decrypted, and the keys are loaded into `UserSession`.
+
+**Design decision:** We use the same KEK to protect the AES data key and both RSA private keys for simplicity and usability. Anabel confirmed that this is acceptable for the project, provided we justify this choice in the report and defense. In a real-world system, independent key protection would provide better separation.
+
+We also decided to keep two separate RSA key pairs per user, although Anabel confirmed that one pair would be sufficient for the lab.
+
+### Document Encryption (`crypto.py`)
+
+- Upload and encrypt documents using AES-256-GCM.
+- Decrypt documents and verify their authentication tags.
+- Store encrypted files under `data/documents/<username>/`.
+- Store original document names in the user's `documents` list in `users.json`.
+- Each `.enc` file contains the 12-byte nonce followed by the ciphertext and authentication tag.
+
+Document encryption and decryption have been tested successfully.
+
+### Digital Signatures and Asymmetric Encryption (`crypto.py`)
+
+The following functions have been implemented:
+
+- `sign_document()` — creates an RSA-PSS signature using SHA-256, MGF1(SHA-256), and PSS.MAX_LENGTH.
+- `verify_signature()` — verifies an RSA-PSS signature.
+- `encrypt_transfer_key()` — encrypts an AES transfer key using RSA-OAEP with SHA-256.
+- `decrypt_transfer_key()` — decrypts the transfer AES key using the recipient's RSA private key.
+
+These functions are used internally by the document transfer workflow rather than being separate menu options.
+
+Independent tests and end-to-end integration tests are still needed.
+
+## 2. Document Transfers (`transfers.py`)
+
+We added a document-sharing workflow to integrate digital signatures, asymmetric encryption, authenticated encryption, and Mini-PKI.
+
+Each user has an inbox under `data/transfers/`.
+
+### Directory Structure
+
+```text
+data/
+├── users.json
+├── documents/
+│   ├── Alice/
+│   └── Bob/
+└── transfers/
+    ├── Alice/
+    └── Bob/
+        └── Alice/
+            └── contract.pdf/
+                ├── document.enc
+                ├── encrypted_key.bin
+                ├── document.sig
+                └── signing_cert.pem
+```
+
+### Sending a Document (`send_document`)
+
+When Alice sends a document to Bob:
+
+1. Alice selects a document and specifies Bob as the recipient.
+2. The application decrypts Alice's document using her AES data key.
+3. Bob's encryption certificate is retrieved and verified through Mini-PKI.
+4. The document is automatically signed using Alice's RSA signing private key.
+5. A new random AES-256 key and nonce are generated for this transfer.
+6. The document is encrypted with AES-GCM using the transfer key.
+7. The transfer key is encrypted using RSA-OAEP with Bob's certified encryption public key.
+8. The encrypted document, encrypted transfer key, signature, and Alice's signing certificate are saved in Bob's transfers folder.
+
+**Important:** Alice's personal AES data key is never shared with Bob. Each transfer uses a new random AES key, allowing Bob to decrypt only the particular document sent to him.
+
+### Receiving a Document (`receive_document`)
+
+When Bob receives a document:
+
+1. Bob selects a document from his transfers folder.
+2. The transfer AES key is decrypted using Bob's RSA encryption private key.
+3. The document is decrypted using AES-GCM, including authentication tag verification.
+4. Alice's signing certificate is verified against the trusted Root CA.
+5. Alice's RSA signing public key is extracted from the verified certificate.
+6. The document signature is verified using RSA-PSS.
+7. If all checks succeed, Bob can save the recovered document.
+
+**Current limitation:** The Send/Receive workflow has been written but cannot complete successfully until Mini-PKI is implemented. Certificate verification is not bypassed.
+
+## 3. Mini-PKI (`certificates.py`) — TODO
+
+This is the main remaining implementation task.
+
+Since we use two RSA key pairs per user, each user will need two X.509 certificates issued by the same Root CA:
+
+- **Signing certificate:** contains the RSA public key for verifying digital signatures.
+- **Encryption certificate:** contains the RSA public key for encrypting transfer AES keys.
+
+The following functions are currently placeholders:
+
+| Function | Purpose |
+|---|---|
+| `create_root_ca()` | Create the Root CA key pair and self-signed certificate |
+| `create_csr()` | Generate a CSR for a user's signing or encryption key |
+| `issue_certificate()` | Verify a CSR and issue a certificate signed by the Root CA |
+| `verify_certificate()` | Verify certificate signature, identity, trust, and key usage |
+| `get_verified_public_key()` | Retrieve a public key from a verified certificate |
+| `get_signing_certificate_pem()` | Load the sender's signing certificate |
+| `verify_signing_certificate()` | Verify the sender's certificate and return the signing public key |
+
+The last three functions are already referenced in `transfers.py`.
+
+The Root CA private key must be securely stored and protected independently of user accounts.
+
+## 4. Project Files
+
+| File | Responsibility |
+|---|---|
+| `main.py` | Application entry point |
+| `menus.py` | Registration, login, and user menu |
+| `auth.py` | Authentication, KEK derivation, and user key management |
+| `UserSession.py` | Unlocked user keys during an active session |
+| `storage.py` | JSON storage and document/transfer directory helpers |
+| `crypto.py` | AES-GCM, RSA-PSS, and RSA-OAEP operations |
+| `transfers.py` | Sending and receiving encrypted, signed documents |
+| `certificates.py` | Root CA, CSR, certificate issuance and verification (TODO) |
+
+## 5. Requirements
 
 - Python 3.9 or newer recommended.
 - Install dependencies:
 
-  ```bash
-  python -m pip install -r requirements.txt
-  ```
+```bash
+python -m pip install -r requirements.txt
+```
 
-## Run
+## 6. Run
 
-From this folder, run:
+From the project directory:
 
 ```bash
 python main.py
 ```
 
-The `python_text_menu` package adds an `Exit` option automatically to each menu.
+The current user menu is:
 
-## Planned next steps
+```text
+[1] Upload and encrypt a document
+[2] List my documents
+[3] Download and decrypt a document
+[4] Send a document
+[5] Received documents
+[6] Logout
+[7] Exit
+```
 
-1. Implement file encryption/decryption with authenticated encryption (for example AES-GCM).
-2. Implement digital signatures and verification (for example RSA-PSS with SHA-256).
-3. Add certificate handling if required by the assignment.
-4. Add tests and document the design decisions.
+## 7. Remaining Work
+
+1. Implement Root CA creation and secure storage of its private key.
+2. Generate CSRs and issue two X.509 certificates per user.
+3. Implement certificate verification and connect it to Send/Receive.
+4. Test RSA-PSS signatures and RSA-OAEP encryption independently.
+5. Test the complete Alice-to-Bob transfer workflow.
+6. Test failure cases: modified ciphertext, invalid signatures, invalid certificates, and incorrect recipients.
+7. Complete the report and prepare the defense, including the justification for reusing the same KEK.
+
+**Security note:** This is a local educational prototype. User directories organize files at the application level but do not provide operating-system access control. The `data/` directory contains sensitive account information and encrypted private keys and should not be committed to Git.

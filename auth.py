@@ -2,17 +2,14 @@
 
 import os
 import base64
-
 from getpass import getpass
-
-from storage import load_users, save_users, user_documents_dir
-
+from storage import load_users, save_users, user_documents_dir, user_transfers_dir
 from UserSession import UserSession
-
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives import serialization
 def register():
     """Create a new user account and generate password hash, salts, and keys, persisting them in users.json."""
     users = load_users()
@@ -67,17 +64,49 @@ def register():
     aesgcm = AESGCM(KEK)
     wrapped_data_key = aesgcm.encrypt(nonce, data_key, None)
 
+    # Generate RSA key pair for digital signatures
+    signing_private_key = rsa.generate_private_key(
+        public_exponent=65537,
+        key_size=3072
+    )
+
+    # Generate RSA key pair for asymmetric encryption
+    encryption_private_key = rsa.generate_private_key(
+        public_exponent=65537,
+        key_size=3072
+    )
+
+    # Serialize and encrypt the signing private key using KEK
+    encrypted_signing_private_key = signing_private_key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.BestAvailableEncryption(KEK)
+    )
+
+    # Serialize and encrypt the encryption private key using KEK
+    encrypted_encryption_private_key = encryption_private_key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.BestAvailableEncryption(KEK)
+    )
+
     users[username] = {
         "password_hash": base64.b64encode(password_hash).decode("ascii"),
         "password_salt": base64.b64encode(password_salt).decode("ascii"),
         "KEK_salt": base64.b64encode(KEK_salt).decode("ascii"),
         "wrapped_data_key": base64.b64encode(wrapped_data_key).decode("ascii"),
         "data_key_nonce": base64.b64encode(nonce).decode("ascii"),
+        "encrypted_signing_private_key": base64.b64encode(
+            encrypted_signing_private_key
+        ).decode("ascii"),
+        "encrypted_encryption_private_key": base64.b64encode(
+            encrypted_encryption_private_key
+        ).decode("ascii"),
         "documents": [],
     }
     save_users(users)
     user_documents_dir(username).mkdir(parents=True, exist_ok=True)
-
+    user_transfers_dir(username).mkdir(parents=True, exist_ok=True)
     print(f"Account '{username}' created successfully.")
 
 
@@ -140,7 +169,24 @@ def login():
     nonce = base64.b64decode(account["data_key_nonce"])
     aesgcm = AESGCM(KEK)
     data_key = aesgcm.decrypt(nonce, wrapped_data_key, None)
+    # Load and decrypt RSA private keys using KEK
+    signing_private_key_pem = base64.b64decode(
+            account["encrypted_signing_private_key"]        )
+    encryption_private_key_pem = base64.b64decode(
+            account["encrypted_encryption_private_key"])
+    signing_private_key = serialization.load_pem_private_key(
+            signing_private_key_pem,
+            password=KEK)
+    encryption_private_key = serialization.load_pem_private_key(
+            encryption_private_key_pem,
+            password=KEK)
 
     # fill usersession with keys
     print(f"Welcome, {username}!")
-    return UserSession(username, data_key=data_key, private_key=None, certificate=None)
+    return UserSession(
+        username=username,
+        data_key=data_key,
+        signing_private_key=signing_private_key,
+        encryption_private_key=encryption_private_key,
+        certificate=None
+    )

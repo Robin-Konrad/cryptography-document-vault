@@ -10,7 +10,9 @@ from pathlib import Path
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from storage import load_users, save_users, user_documents_dir
 from cryptography.exceptions import InvalidTag
-
+from cryptography.hazmat.primitives.asymmetric import padding
+from cryptography.hazmat.primitives import hashes
+from cryptography.exceptions import InvalidSignature
 def encrypt_document(session):
     print("\n--- Upload and encrypt a document ---")
 
@@ -203,15 +205,35 @@ def decrypt_document(session):
 
 
 
-def sign_document(UserSession):
-    print("\n--- Sign a document ---")
-    # TODO: Load the user's private key safely.
-    # TODO: Sign the document bytes using RSA-PSS and SHA-256.
-    print("Digital signing is not implemented yet.")
+def sign_document(session, document_bytes):
+    """Sign document bytes using the user's RSA signing private key."""
+
+    signature = session.signing_private_key.sign(
+        document_bytes,
+        padding.PSS(
+            mgf=padding.MGF1(hashes.SHA256()),
+            salt_length=padding.PSS.MAX_LENGTH
+        ),
+        hashes.SHA256()
+    )
+    return signature
 
 
-def verify_signature(UserSession):
-    print("\n--- Verify a document signature ---")
-    # TODO: Load the document, signature, and trusted public key/certificate.
-    # TODO: Verify the signature and report success/failure clearly.
-    print("Signature verification is not implemented yet.")
+
+def verify_signature(document_bytes, signature, public_key):
+    """Verify an RSA-PSS signature using the signer's public key."""
+
+    try:
+        public_key.verify(
+            signature,
+            document_bytes,
+            padding.PSS(
+                mgf=padding.MGF1(hashes.SHA256()),
+                salt_length=padding.PSS.MAX_LENGTH
+            ),
+            hashes.SHA256()
+        )
+        return True
+
+    except InvalidSignature:
+        return False
