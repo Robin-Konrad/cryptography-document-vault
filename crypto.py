@@ -4,28 +4,203 @@ The functions in this file are intentionally stubs for the first draft.
 Implement and test the cryptographic operations here, not in the menu code.
 """
 
+import os
+from pathlib import Path
 
-def encrypt_document(UserSession):
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from storage import load_users, save_users, user_documents_dir
+from cryptography.exceptions import InvalidTag
+
+def encrypt_document(session):
     print("\n--- Upload and encrypt a document ---")
-    file_path = input("Path to the document: ").strip()
+
+    file_path = input("Path to the document: ").strip().strip('"')
+
     if not file_path:
         print("No file selected.")
         return
 
-    # TODO: Read the input file.
-    # TODO: Encrypt its contents with AES-GCM.
-    # TODO: Store the encrypted output under data/documents/<username>/.
-    # TODO: Record document metadata in users.json.
-    print("Encryption is not implemented yet.")
-    print(f"Selected file: {file_path}")
+    source = Path(file_path)
+
+    if not source.is_file():
+        print("File not found.")
+        return
+    # Load the user's account
+    users = load_users()
+    account = users.get(session.username)
+    if account is None:
+        print("Unable to access your account. Please log in again.")
+        return
+    documents = account.get("documents")
+    if not isinstance(documents, list):
+        print("Unable to save the document.")
+        return
+
+    filename = source.name
+    if filename in documents:
+        print("A document with this name already exists.")
+        return
+
+    # Read the original document
+    try:
+        plaintext = source.read_bytes()
+    except OSError:
+        print("Unable to read the selected document.")
+        return
+
+    # Encrypt with the user's AES-256 key
+    try:
+        nonce = os.urandom(12)
+        aesgcm = AESGCM(session.data_key)
+        ciphertext = aesgcm.encrypt(nonce, plaintext, None)
+    except (TypeError, ValueError, OverflowError):
+        print("Unable to encrypt the document.")
+        return
+
+    # Prepare the encrypted file path
+    output_dir = user_documents_dir(session.username)
+    output_path = output_dir / (filename + ".enc")
+
+    file_created = False
+
+    try:
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+        # Save nonce + ciphertext + authentication tag
+        with output_path.open("xb") as file:
+            file_created = True
+            file.write(nonce + ciphertext)
+
+        # Register the document in users.json
+        documents.append(filename)
+        save_users(users)
+
+    except FileExistsError:
+        print("A document with this name already exists.")
+        return
+
+    except OSError:
+        # Remove the new file if saving fails
+        if file_created:
+            try:
+                output_path.unlink()
+            except OSError:
+                pass
+
+        print("Unable to save the document.")
+        return
+
+    print(f"Document '{filename}' encrypted successfully!")
 
 
-def decrypt_document(UserSession):
+
+def decrypt_document(session):
     print("\n--- Download and decrypt a document ---")
-    # TODO: Let the user select an encrypted document.
-    # TODO: Load its key safely and decrypt/authenticate with AES-GCM.
-    # TODO: Save the recovered file to a user-selected location.
-    print("Decryption is not implemented yet.")
+
+    # Load the user's document list
+    users = load_users()
+    account = users.get(session.username)
+
+    if account is None:
+        print("Unable to access your account. Please log in again.")
+        return
+
+    documents = account.get("documents", [])
+
+    if not isinstance(documents, list):
+        print("Unable to access your documents.")
+        return
+
+    if not documents:
+        print("No documents available.")
+        return
+
+    # Display available documents
+    print("\n--- My documents ---")
+    for index, filename in enumerate(documents, start=1):
+        print(f"{index}. {filename}")
+
+    # Let the user select a document
+    choice = input("Select a document number: ").strip()
+
+    if not choice.isdigit() or not 1 <= int(choice) <= len(documents):
+        print("Invalid selection.")
+        return
+
+    filename = documents[int(choice) - 1]
+
+    if (
+        not isinstance(filename, str)
+        or not filename
+        or filename in {".", ".."}
+        or "/" in filename
+        or "\\" in filename
+    ):
+        print("Unable to access the selected document.")
+        return
+
+    # Find the encrypted file
+    encrypted_path = (
+        user_documents_dir(session.username) / (filename + ".enc")
+    )
+
+    try:
+        encrypted_data = encrypted_path.read_bytes()
+    except OSError:
+        print("Unable to read the selected document.")
+        return
+
+    # Extract the nonce and ciphertext
+    if len(encrypted_data) < 28:
+        print("The encrypted document is invalid or damaged.")
+        return
+
+    nonce = encrypted_data[:12]
+    ciphertext = encrypted_data[12:]
+
+    # Decrypt and verify the authentication tag
+    try:
+        aesgcm = AESGCM(session.data_key)
+        plaintext = aesgcm.decrypt(nonce, ciphertext, None)
+
+    except InvalidTag:
+        print("Unable to decrypt the document. It may be damaged.")
+        return
+
+    except (TypeError, ValueError):
+        print("Unable to decrypt the document.")
+        return
+
+    # Let the user choose where to save the decrypted file
+    save_path = input(
+        "Save to (directory or full file path): "
+    ).strip().strip('"')
+
+    if not save_path:
+        print("No destination selected.")
+        return
+
+    output_path = Path(save_path).expanduser()
+
+    if output_path.is_dir():
+        output_path = output_path / filename
+
+    # Save the recovered document without overwriting existing files
+    try:
+        with output_path.open("xb") as file:
+            file.write(plaintext)
+
+    except FileExistsError:
+        print("A file with this name already exists.")
+        return
+
+    except OSError:
+        print("Unable to save the decrypted document.")
+        return
+
+    print(f"Document '{filename}' decrypted successfully!")
+    print(f"Saved to: {output_path}")
+
 
 
 def sign_document(UserSession):
