@@ -5,6 +5,7 @@ import base64
 from getpass import getpass
 from storage import load_users, save_users, user_documents_dir, user_transfers_dir
 from UserSession import UserSession
+from certificates import issue_user_certificates
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -89,6 +90,14 @@ def register():
         format=serialization.PrivateFormat.PKCS8,
         encryption_algorithm=serialization.BestAvailableEncryption(KEK)
     )
+
+    # Mini-PKI: create a CSR for each RSA key and get both certificates
+    # signed by the Root CA (needs the Root CA password)
+    try:
+        issue_user_certificates(username, signing_private_key, encryption_private_key)
+    except (ValueError, OSError) as error:
+        print(f"Could not issue certificates: {error}. Registration cancelled.")
+        return
 
     users[username] = {
         "password_hash": base64.b64encode(password_hash).decode("ascii"),

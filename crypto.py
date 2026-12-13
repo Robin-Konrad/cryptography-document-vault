@@ -237,3 +237,31 @@ def verify_signature(document_bytes, signature, public_key):
 
     except InvalidSignature:
         return False
+
+
+def encrypt_transfer_key(transfer_key, public_key):
+    """Encrypt the AES transfer key with the recipient RSA public key (RSA-OAEP)."""
+
+    encrypted_key = public_key.encrypt(
+        transfer_key,
+        padding.OAEP(
+            mgf=padding.MGF1(algorithm=hashes.SHA256()),
+            algorithm=hashes.SHA256(),
+            label=None
+        )
+    )
+    return encrypted_key
+
+
+def decrypt_transfer_key(encrypted_key, private_key):
+    """Decrypt the AES transfer key with the recipient RSA private key (RSA-OAEP)."""
+
+    transfer_key = private_key.decrypt(
+        encrypted_key,
+        padding.OAEP(
+            mgf=padding.MGF1(algorithm=hashes.SHA256()),
+            algorithm=hashes.SHA256(),
+            label=None
+        )
+    )
+    return transfer_key

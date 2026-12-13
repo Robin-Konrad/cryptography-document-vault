@@ -42,7 +42,7 @@ The following functions have been implemented:
 
 These functions are used internally by the document transfer workflow rather than being separate menu options.
 
-Independent tests and end-to-end integration tests are still needed.
+These functions are covered by the automated tests in `test_vault.py`.
 
 ## 2. Document Transfers (`transfers.py`)
 
@@ -96,32 +96,49 @@ When Bob receives a document:
 6. The document signature is verified using RSA-PSS.
 7. If all checks succeed, Bob can save the recovered document.
 
-**Current limitation:** The Send/Receive workflow has been written but cannot complete successfully until Mini-PKI is implemented. Certificate verification is not bypassed.
 
-## 3. Mini-PKI (`certificates.py`) — TODO
+## 3. Mini-PKI (`certificates.py`)
 
-This is the main remaining implementation task.
+Each user has two X.509 certificates issued by the same Root CA:
 
-Since we use two RSA key pairs per user, each user will need two X.509 certificates issued by the same Root CA:
+- **Signing certificate:** RSA public key for verifying digital signatures (KeyUsage: digital signature).
+- **Encryption certificate:** RSA public key for encrypting transfer AES keys (KeyUsage: key encipherment).
 
-- **Signing certificate:** contains the RSA public key for verifying digital signatures.
-- **Encryption certificate:** contains the RSA public key for encrypting transfer AES keys.
+### Root CA
 
-The following functions are currently placeholders:
+- Created automatically at the first registration: a 3072-bit RSA key pair and a self-signed certificate (valid 10 years, `BasicConstraints(ca=True)`).
+- The Root CA private key is stored in `data/ca/root_ca_key.pem`, encrypted with its own **Root CA password**, independent of all user accounts.
+- The Root CA certificate (`data/ca/root_ca_cert.pem`) is public and is the trust anchor for all verifications.
+
+### Issuing certificates at registration
+
+1. For each of the user's two RSA keys, a CSR containing the username (CN) and the public key is created and signed with the matching private key.
+2. The Root CA password is requested to unlock the CA private key.
+3. The CA verifies each CSR signature and that the CSR username matches, then issues a certificate valid for one year, signed with SHA-256.
+4. Certificates are saved as `data/certificates/<username>_signing.pem` and `<username>_encryption.pem`.
+
+If the Root CA password is wrong, no certificates are issued and the registration is cancelled.
+
+### Verifying certificates
+
+`verify_certificate()` checks that a certificate:
+
+1. was issued and signed by the trusted Root CA;
+2. belongs to the expected username;
+3. is within its validity dates;
+4. has the right key usage (signing or encryption).
 
 | Function | Purpose |
 |---|---|
 | `create_root_ca()` | Create the Root CA key pair and self-signed certificate |
 | `create_csr()` | Generate a CSR for a user's signing or encryption key |
 | `issue_certificate()` | Verify a CSR and issue a certificate signed by the Root CA |
-| `verify_certificate()` | Verify certificate signature, identity, trust, and key usage |
+| `issue_user_certificates()` | Issue both certificates for a new user |
+| `verify_certificate()` | Verify certificate signature, identity, validity, and key usage |
 | `get_verified_public_key()` | Retrieve a public key from a verified certificate |
 | `get_signing_certificate_pem()` | Load the sender's signing certificate |
 | `verify_signing_certificate()` | Verify the sender's certificate and return the signing public key |
 
-The last three functions are already referenced in `transfers.py`.
-
-The Root CA private key must be securely stored and protected independently of user accounts.
 
 ## 4. Project Files
 
@@ -134,7 +151,8 @@ The Root CA private key must be securely stored and protected independently of u
 | `storage.py` | JSON storage and document/transfer directory helpers |
 | `crypto.py` | AES-GCM, RSA-PSS, and RSA-OAEP operations |
 | `transfers.py` | Sending and receiving encrypted, signed documents |
-| `certificates.py` | Root CA, CSR, certificate issuance and verification (TODO) |
+| `certificates.py` | Root CA, CSR, certificate issuance and verification |
+| `test_vault.py` | Automated tests (uses a temporary data folder) |
 
 ## 5. Requirements
 
@@ -165,14 +183,22 @@ The current user menu is:
 [7] Exit
 ```
 
-## 7. Remaining Work
+## 7. Tests
 
-1. Implement Root CA creation and secure storage of its private key.
-2. Generate CSRs and issue two X.509 certificates per user.
-3. Implement certificate verification and connect it to Send/Receive.
-4. Test RSA-PSS signatures and RSA-OAEP encryption independently.
-5. Test the complete Alice-to-Bob transfer workflow.
-6. Test failure cases: modified ciphertext, invalid signatures, invalid certificates, and incorrect recipients.
-7. Complete the report and prepare the defense, including the justification for reusing the same KEK.
+Run the automated tests from the project directory:
+
+```bash
+python test_vault.py
+```
+
+They use a temporary data folder (real accounts are not touched) and cover:
+
+- RSA-PSS signatures and RSA-OAEP encryption, tested independently.
+- The complete Alice-to-Bob transfer workflow.
+- Failure cases: modified ciphertext, invalid signatures, invalid certificates (wrong user, not issued by the Root CA, wrong key usage), wrong Root CA password, and incorrect recipients.
+
+## 8. Remaining Work
+
+1. Complete the report and prepare the defense, including the justification for reusing the same KEK.
 
 **Security note:** This is a local educational prototype. User directories organize files at the application level but do not provide operating-system access control. The `data/` directory contains sensitive account information and encrypted private keys and should not be committed to Git.
