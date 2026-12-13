@@ -1,5 +1,4 @@
-
-# Secure Document Vault (IN PROGRESS)
+# Secure Document Vault
 
 A menu-based Python application for securely storing, signing, and exchanging encrypted documents between registered users.
 
@@ -9,17 +8,16 @@ A menu-based Python application for securely storing, signing, and exchanging en
 
 - User registration and login using PBKDF2-HMAC-SHA256.
 - User information is stored in `data/users.json`.
+- Two separate passwords are used: a login password and a transfer password (must be different from the login password) for RSA private keys when sending and receiving documents.
 - Each user has a random AES-256 data key for encrypting personal documents.
 - The data key is encrypted using AES-GCM with a Key Encryption Key (KEK), derived from the user's password using PBKDF2 and a separate salt.
 - During registration, two independent 3072-bit RSA key pairs are generated:
   - **Signing RSA pair:** for digital signatures (RSA-PSS).
   - **Encryption RSA pair:** for asymmetric encryption (RSA-OAEP).
-- Both RSA private keys are serialized using PEM/PKCS8 and encrypted with `BestAvailableEncryption(KEK)`.
-- During login, the KEK is re-derived, the AES data key and both RSA private keys are decrypted, and the keys are loaded into `UserSession`.
+- Both RSA private keys are serialized using PEM/PKCS8 and encrypted with `BestAvailableEncryption(rsa_KEK)`, where `rsa_KEK` is derived from the transfer password using PBKDF2 and its own salt.
+- During login, the KEK is re-derived, the AES data key is decrypted, and the key and username is loaded into `UserSession` while RSA private keys stay locked until unlocked on demand with the transfers password and cleared after use.
 
-**Design decision:** We use the same KEK to protect the AES data key and both RSA private keys for simplicity and usability. Anabel confirmed that this is acceptable for the project, provided we justify this choice in the report and defense. In a real-world system, independent key protection would provide better separation.
-
-We also decided to keep two separate RSA key pairs per user, although Anabel confirmed that one pair would be sufficient for the lab.
+**Design decision:** We use separate passwords and KEKs for the personal vault data key and the RSA transfer keys so compromising one credential does not expose both, while keeping two separate RSA key pairs per user.
 
 ### Document Encryption (`crypto.py`)
 
@@ -52,7 +50,6 @@ Each user has an inbox under `data/transfers/`.
 
 ### Directory Structure
 
-```text
 data/
 ├── users.json
 ├── documents/
@@ -67,7 +64,6 @@ data/
                 ├── encrypted_key.bin
                 ├── document.sig
                 └── signing_cert.pem
-```
 
 ### Sending a Document (`send_document`)
 
@@ -76,7 +72,7 @@ When Alice sends a document to Bob:
 1. Alice selects a document and specifies Bob as the recipient.
 2. The application decrypts Alice's document using her AES data key.
 3. Bob's encryption certificate is retrieved and verified through Mini-PKI.
-4. The document is automatically signed using Alice's RSA signing private key.
+4. The document is automatically signed using Alice's RSA signing private key (unlocked on demand with the transfer password and cleared after use).
 5. A new random AES-256 key and nonce are generated for this transfer.
 6. The document is encrypted with AES-GCM using the transfer key.
 7. The transfer key is encrypted using RSA-OAEP with Bob's certified encryption public key.
@@ -89,7 +85,7 @@ When Alice sends a document to Bob:
 When Bob receives a document:
 
 1. Bob selects a document from his transfers folder.
-2. The transfer AES key is decrypted using Bob's RSA encryption private key.
+2. The transfer AES key is decrypted using Bob's RSA encryption private key (unlocked on demand with the transfer password and cleared after use).
 3. The document is decrypted using AES-GCM, including authentication tag verification.
 4. Alice's signing certificate is verified against the trusted Root CA.
 5. Alice's RSA signing public key is extracted from the verified certificate.
@@ -159,21 +155,16 @@ If the Root CA password is wrong, no certificates are issued and the registratio
 - Python 3.9 or newer recommended.
 - Install dependencies:
 
-```bash
 python -m pip install -r requirements.txt
-```
 
 ## 6. Run
 
 From the project directory:
 
-```bash
 python main.py
-```
 
 The current user menu is:
 
-```text
 [1] Upload and encrypt a document
 [2] List my documents
 [3] Download and decrypt a document
@@ -181,24 +172,19 @@ The current user menu is:
 [5] Received documents
 [6] Logout
 [7] Exit
-```
 
 ## 7. Tests
 
 Run the automated tests from the project directory:
 
-```bash
 python test_vault.py
-```
 
 They use a temporary data folder (real accounts are not touched) and cover:
 
 - RSA-PSS signatures and RSA-OAEP encryption, tested independently.
+- Two-password registration/login, on-demand RSA key unlocking, and wrong transfer password rejection.
 - The complete Alice-to-Bob transfer workflow.
 - Failure cases: modified ciphertext, invalid signatures, invalid certificates (wrong user, not issued by the Root CA, wrong key usage), wrong Root CA password, and incorrect recipients.
 
-## 8. Remaining Work
-
-1. Complete the report and prepare the defense, including the justification for reusing the same KEK.
 
 **Security note:** This is a local educational prototype. User directories organize files at the application level but do not provide operating-system access control. The `data/` directory contains sensitive account information and encrypted private keys and should not be committed to Git.
