@@ -16,7 +16,7 @@ from cryptography.exceptions import InvalidSignature
 def encrypt_document(session):
     print("\n--- Upload and encrypt a document ---")
 
-    file_path = input("Path to the document: ").strip().strip('"')
+    file_path = input("Path to the document (relative or full file path): ").strip().strip('"')
 
     if not file_path:
         print("No file selected.")
@@ -175,7 +175,7 @@ def decrypt_document(session):
 
     # Let the user choose where to save the decrypted file
     save_path = input(
-        "Save to (directory or full file path): "
+        "Save to (directory or full/relative output file path): "
     ).strip().strip('"')
 
     if not save_path:

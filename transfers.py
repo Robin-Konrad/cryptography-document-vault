@@ -293,7 +293,7 @@ def receive_document(session):
 
     # Ask where to save the decrypted document
     save_path = input(
-        "Save to (directory or full file path): "
+        "Save to (directory or full/relative output file path): "
     ).strip().strip('"')
 
     if not save_path:

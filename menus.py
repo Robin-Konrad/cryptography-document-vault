@@ -28,7 +28,7 @@ def user_menu(session):
     while True:
         choice = print_menu(
             options,
-            title=f"SECURE DOCUMENT VAULT — Logged in as {session.username}",
+            title=f"SECURE DOCUMENT VAULT — Logged in as {session.username}. (Check 'Received documents' to view any incoming transferred documents.)\n----------------------------------------------",
             input_text="Choose an option: ",
         )
 
