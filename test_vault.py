@@ -14,7 +14,7 @@ from pathlib import Path
 
 from cryptography import x509
 from cryptography.x509.oid import NameOID
-from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 import datetime
 
@@ -50,8 +50,8 @@ def use_temp_data_dir(folder):
     certificates.CERTS_DIR = data / "certificates"
 
 
-def register(username, password, ca_password):
-    answers.extend([username, password, ca_password])
+def register(username, password, rsa_password, ca_password):
+    answers.extend([username, password, rsa_password, ca_password])
     auth.register()
 
 
@@ -60,10 +60,15 @@ def login(username, password):
     return auth.login()
 
 
-def receive_into(session, folder):
+def unlock_key(username, purpose, rsa_password):
+    answers.append(rsa_password)
+    return auth.unlock_rsa_private_key(username, purpose)
+
+
+def receive_into(session, folder, rsa_password="bob-rsa-pw"):
     """Receive the first document in the inbox and save it into folder."""
     folder.mkdir(parents=True, exist_ok=True)
-    answers.extend(["1", str(folder)])
+    answers.extend(["1", rsa_password, str(folder)])
     transfers.receive_document(session)
     return folder / "contract.txt"
 
@@ -79,9 +84,9 @@ def main():
 
     try:
         # --- Registration and Mini-PKI ---
-        register("Alice", "alice-pw", "ca-pw")  # first registration creates the Root CA
-        register("Bob", "bob-pw", "ca-pw")
-        register("Eve", "eve-pw", "WRONG")      # wrong CA password
+        register("Alice", "alice-pw", "alice-rsa-pw", "ca-pw")  # first registration creates Root CA
+        register("Bob", "bob-pw", "bob-rsa-pw", "ca-pw")
+        register("Eve", "eve-pw", "eve-rsa-pw", "WRONG")      # wrong CA password
         users = storage.load_users()
         check("Root CA created", certificates.CA_CERT_FILE.exists())
         check("Alice and Bob registered", "Alice" in users and "Bob" in users)
@@ -94,20 +99,27 @@ def main():
         alice = login("Alice", "alice-pw")
         bob = login("Bob", "bob-pw")
         check("Login works", alice is not None and bob is not None)
+        check("RSA keys start locked on session",
+              alice.signing_private_key is None and bob.encryption_private_key is None)
         check("Wrong password is rejected", login("Alice", "nope") is None)
 
         # --- Independent tests: RSA-PSS and RSA-OAEP ---
+        alice_sign_key = unlock_key("Alice", "signing", "alice-rsa-pw")
+        alice.signing_private_key = alice_sign_key
         signature = crypto.sign_document(alice, original)
-        alice_sign_pub = alice.signing_private_key.public_key()
+        alice.signing_private_key = None
+        alice_sign_pub = alice_sign_key.public_key()
         check("RSA-PSS signature verifies", crypto.verify_signature(original, signature, alice_sign_pub))
         check("RSA-PSS rejects a modified document",
               not crypto.verify_signature(original + b"!", signature, alice_sign_pub))
 
+        bob_enc_key = unlock_key("Bob", "encryption", "bob-rsa-pw")
+        alice_enc_key = unlock_key("Alice", "encryption", "alice-rsa-pw")
         key = b"k" * 32
-        wrapped = crypto.encrypt_transfer_key(key, bob.encryption_private_key.public_key())
-        check("RSA-OAEP round trip", crypto.decrypt_transfer_key(wrapped, bob.encryption_private_key) == key)
+        wrapped = crypto.encrypt_transfer_key(key, bob_enc_key.public_key())
+        check("RSA-OAEP round trip", crypto.decrypt_transfer_key(wrapped, bob_enc_key) == key)
         try:
-            crypto.decrypt_transfer_key(wrapped, alice.encryption_private_key)
+            crypto.decrypt_transfer_key(wrapped, alice_enc_key)
             wrong_key_rejected = False
         except ValueError:
             wrong_key_rejected = True
@@ -118,7 +130,7 @@ def main():
         source.write_bytes(original)
         answers.append(str(source))
         crypto.encrypt_document(alice)
-        answers.extend(["1", "Bob"])
+        answers.extend(["1", "Bob", "alice-rsa-pw"])
         transfers.send_document(alice)
 
         package = storage.transfer_package_dir("Bob", "Alice", "contract.txt")
@@ -131,11 +143,15 @@ def main():
             shutil.copytree(backup, package)
 
         # --- Bob receives: happy path ---
-        saved = receive_into(bob, tmp / "out_ok")
+        saved = receive_into(bob, tmp / "out_ok", "bob-rsa-pw")
         check("Bob receives the exact original document",
               saved.exists() and saved.read_bytes() == original)
 
         # --- Failure cases ---
+        check("Wrong transfer password is rejected on receive",
+              not receive_into(bob, tmp / "out_badpw", "wrong-rsa-pw").exists())
+        restore()
+
         data = bytearray((package / "document.enc").read_bytes())
         data[-1] ^= 1
         (package / "document.enc").write_bytes(bytes(data))
@@ -163,7 +179,6 @@ def main():
             .not_valid_before(now).not_valid_after(now + datetime.timedelta(days=1))
             .sign(fake_key, hashes.SHA256())
         )
-        from cryptography.hazmat.primitives import serialization
         (package / "signing_cert.pem").write_bytes(fake_cert.public_bytes(serialization.Encoding.PEM))
         check("Certificate not issued by the Root CA is rejected",
               not receive_into(bob, tmp / "out_fakeca").exists())
@@ -179,7 +194,7 @@ def main():
         # Wrong recipient: Bob's package opened by someone else's key
         encrypted_key = (package / "encrypted_key.bin").read_bytes()
         try:
-            crypto.decrypt_transfer_key(encrypted_key, alice.encryption_private_key)
+            crypto.decrypt_transfer_key(encrypted_key, alice_enc_key)
             other_rejected = False
         except ValueError:
             other_rejected = True
@@ -192,6 +207,7 @@ def main():
     print(f"\n{passed}/{len(results)} tests passed")
     sys.exit(0 if passed == len(results) else 1)
 
+    
 
 if __name__ == "__main__":
     main()

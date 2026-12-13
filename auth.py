@@ -35,9 +35,18 @@ def register():
         print("Password cannot be empty.")
         return
 
-    # generate 2 different salts 
+    rsa_password = getpass("Choose a separate password for document transfers: ")
+    if not rsa_password:
+        print("Password cannot be empty.")
+        return
+    if password == rsa_password:
+        print("Document transfer password must be different from your login password.")
+        return
+
+    # generate the different salts 
     password_salt = os.urandom(16)
     KEK_salt = os.urandom(16)
+    rsa_KEK_salt = os.urandom(16)
 
     # use PBKDF2 to mix the password with the salt and hash it
     kdf = PBKDF2HMAC(
@@ -48,7 +57,16 @@ def register():
     )
     password_hash = kdf.derive(password.encode("utf-8"))
 
-    # derive the 32 byte KEK using PBKDF2 with 2nd salt  
+    # derive separate KEK for RSA private keys
+    kdf = PBKDF2HMAC(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=rsa_KEK_salt,
+        iterations=1_200_000,
+    )
+    rsa_KEK = kdf.derive(rsa_password.encode("utf-8"))
+
+    # derive the 32 byte KEK using PBKDF2 with its salt  
     kdf = PBKDF2HMAC(
         algorithm=hashes.SHA256(),
         length=32,
@@ -79,18 +97,18 @@ def register():
         key_size=3072
     )
 
-    # Serialize and encrypt the signing private key using KEK
+    # Serialize and encrypt the signing private key using the rsa KEK
     encrypted_signing_private_key = signing_private_key.private_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PrivateFormat.PKCS8,
-        encryption_algorithm=serialization.BestAvailableEncryption(KEK)
+        encryption_algorithm=serialization.BestAvailableEncryption(rsa_KEK),
     )
 
-    # Serialize and encrypt the encryption private key using KEK
+    # Serialize and encrypt the encryption private key using rsa KEK
     encrypted_encryption_private_key = encryption_private_key.private_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PrivateFormat.PKCS8,
-        encryption_algorithm=serialization.BestAvailableEncryption(KEK)
+        encryption_algorithm=serialization.BestAvailableEncryption(rsa_KEK),
     )
 
     # Mini-PKI: create a CSR for each RSA key and get both certificates
@@ -104,6 +122,7 @@ def register():
     users[username] = {
         "password_hash": base64.b64encode(password_hash).decode("ascii"),
         "password_salt": base64.b64encode(password_salt).decode("ascii"),
+        "rsa_KEK_salt": base64.b64encode(rsa_KEK_salt).decode("ascii"),
         "KEK_salt": base64.b64encode(KEK_salt).decode("ascii"),
         "wrapped_data_key": base64.b64encode(wrapped_data_key).decode("ascii"),
         "data_key_nonce": base64.b64encode(nonce).decode("ascii"),
@@ -146,7 +165,6 @@ def login():
         print("\nIncorrect username or password.")
         return None
 
-         
     # get and decode salts
     password_salt = base64.b64decode(account["password_salt"])
     KEK_salt = base64.b64decode(account["KEK_salt"])
@@ -180,23 +198,43 @@ def login():
     nonce = base64.b64decode(account["data_key_nonce"])
     aesgcm = AESGCM(KEK)
     data_key = aesgcm.decrypt(nonce, wrapped_data_key, None)
-    # Load and decrypt RSA private keys using KEK
-    signing_private_key_pem = base64.b64decode(
-            account["encrypted_signing_private_key"]        )
-    encryption_private_key_pem = base64.b64decode(
-            account["encrypted_encryption_private_key"])
-    signing_private_key = serialization.load_pem_private_key(
-            signing_private_key_pem,
-            password=KEK)
-    encryption_private_key = serialization.load_pem_private_key(
-            encryption_private_key_pem,
-            password=KEK)
 
-    # fill usersession with keys
+    # fill usersession with username and data_key,  rsa keys are left locked until transfers where seperate password is used
     print(f"Welcome, {username}!")
     return UserSession(
         username=username,
         data_key=data_key,
-        signing_private_key=signing_private_key,
-        encryption_private_key=encryption_private_key
+        signing_private_key=None,
+        encryption_private_key=None
     )
+
+
+def unlock_rsa_private_key(username, purpose):
+    """Prompts for document transfers password and returns decrypted signing/encryption RSA key."""
+
+    if purpose not in ("signing", "encryption"):
+        raise ValueError("Invalid RSA key purpose")
+    account = load_users().get(username)
+
+    rsa_password = getpass("Enter your document transfer password: ")
+    if not rsa_password:
+        raise ValueError("Document transfer password cannot be empty")
+
+    rsa_KEK_salt = base64.b64decode(account["rsa_KEK_salt"])
+    rsa_KEK = PBKDF2HMAC(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=rsa_KEK_salt,
+        iterations=1_200_000,
+    ).derive(rsa_password.encode("utf-8"))
+
+    if purpose == "signing":
+        field = "encrypted_signing_private_key"
+    else:
+        field = "encrypted_encryption_private_key"
+    key_pem = base64.b64decode(account[field])
+
+    try:
+        return serialization.load_pem_private_key(key_pem, password=rsa_KEK)
+    except (ValueError, TypeError) as exc:
+        raise ValueError("Incorrect document transfer password") from exc

@@ -4,6 +4,7 @@ import shutil
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.exceptions import InvalidTag
+from auth import unlock_rsa_private_key
 from crypto import (sign_document, verify_signature, encrypt_transfer_key, decrypt_transfer_key)
 from storage import (load_users, user_documents_dir, user_transfers_dir,transfer_package_dir)
 from pathlib import Path
@@ -83,9 +84,7 @@ def send_document(session):
         print("Unable to decrypt the selected document.")
         return
 
-    # Get the recipient's verified RSA public key
-    # and the sender's signing certificate.
-    # These functions will be implemented in certificates.py.
+    # Get the recipient's verified RSA public key and the sender's signing certificate.
     try:
         from certificates import (
             get_verified_public_key,
@@ -107,8 +106,17 @@ def send_document(session):
         print("Unable to verify or retrieve the required certificates.")
         return
 
-    # Sign the original document
+    # Unlock signing RSA private key with rsa password and sign the document
+    try:
+        signing_key = unlock_rsa_private_key(session.username, "signing")
+    except ValueError as error: # incorrect rsa password entered
+        print(str(error))
+        return
+
+    session.signing_private_key = signing_key
     signature = sign_document(session, plaintext)
+    session.signing_private_key = None
+
 
     # Generate a new AES-256 key for this transfer
     transfer_key = os.urandom(32)
@@ -221,11 +229,17 @@ def receive_document(session):
         print("Unable to read the received document.")
         return
 
-    # Recover the AES transfer key using Bob's RSA private key
+    # Unlock encryption RSA private key with rsa password and decrypt the AES transfer key
+    try:
+        encryption_key = unlock_rsa_private_key(session.username, "encryption")
+    except ValueError as error:  # incorrect rsa password entered
+        print(str(error))
+        return
+
     try:
         transfer_key = decrypt_transfer_key(
             encrypted_key,
-            session.encryption_private_key
+            encryption_key
         )
     except (ValueError, TypeError):
         print("Unable to decrypt the received document.")
