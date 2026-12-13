@@ -4,7 +4,6 @@ from auth import login, register
 from crypto import decrypt_document, encrypt_document
 from transfers import send_document, receive_document
 from storage import list_documents
-from UserSession import UserSession
 import sys
 
 def print_menu(options, title="Menu", input_text="Select an option: "):
@@ -15,7 +14,7 @@ def print_menu(options, title="Menu", input_text="Select an option: "):
     print(f"[{len(options) + 1}] Exit")
     return input(input_text).strip()
 
-def user_menu(UserSession):
+def user_menu(session):
     """Display the actions available to a logged-in user."""
     options = [
     "Upload and encrypt a document",
@@ -29,20 +28,20 @@ def user_menu(UserSession):
     while True:
         choice = print_menu(
             options,
-            title=f"SECURE DOCUMENT VAULT — Logged in as {UserSession.username}",
+            title=f"SECURE DOCUMENT VAULT — Logged in as {session.username}",
             input_text="Choose an option: ",
         )
 
         if choice == "1":
-            encrypt_document(UserSession)
+            encrypt_document(session)
         elif choice == "2":
-            list_documents(UserSession.username) #userSession.username we should use
+            list_documents(session.username) #session.username we should use
         elif choice == "3":
-            decrypt_document(UserSession)
+            decrypt_document(session)
         elif choice == "4":
-            send_document(UserSession)
+            send_document(session)
         elif choice == "5":
-            receive_document(UserSession)
+            receive_document(session)
         elif choice == "6":
             print("Logged out.")
             return
@@ -67,9 +66,9 @@ def main_menu():
         if choice == "1":
             register()
         elif choice == "2":
-            UserSession = login()
-            if UserSession is not None:
-                user_menu(UserSession)
+            session = login()
+            if session is not None:
+                user_menu(session)
         elif choice == str(len(options) + 1):
             print("Goodbye!")
             sys.exit()

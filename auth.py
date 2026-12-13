@@ -11,6 +11,8 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives import serialization
+from hmac import compare_digest
+
 def register():
     """Create a new user account and generate password hash, salts, and keys, persisting them in users.json."""
     users = load_users()
@@ -158,9 +160,9 @@ def login():
     )
     password_hash = kdf.derive(password.encode("utf-8"))
 
-    # compare generated hash to stored one to see if they match
+    # compare generated hash to stored one to see if they match using hmac.compare_digest() constant time comparison
     stored_password_hash = base64.b64decode(account["password_hash"])
-    if password_hash != stored_password_hash:
+    if not compare_digest(password_hash, stored_password_hash):
         print("\nIncorrect username or password.")
         return None
     
@@ -196,6 +198,5 @@ def login():
         username=username,
         data_key=data_key,
         signing_private_key=signing_private_key,
-        encryption_private_key=encryption_private_key,
-        certificate=None
+        encryption_private_key=encryption_private_key
     )
