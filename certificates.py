@@ -7,7 +7,7 @@ from cryptography import x509
 from cryptography.x509.oid import NameOID
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import rsa, padding
 
 from storage import DATA_DIR
 
@@ -204,10 +204,20 @@ def verify_certificate(certificate, expected_username, purpose):
     except (OSError, ValueError):
         raise ValueError("Trusted Root CA certificate not found")
 
-    # 1. Issued by our Root CA and signature valid
+    # 1. Issued by our Root CA: verify the CA's signature by hand.
+    # The CA signed the "to be signed" part (tbs_certificate_bytes) with its
+    # private key (RSA PKCS#1 v1.5 + SHA-256), so we check that signature
+    # with the Root CA public key.
+    if certificate.issuer != root_cert.subject:
+        raise ValueError("Certificate was not issued by the trusted Root CA")
     try:
-        certificate.verify_directly_issued_by(root_cert)
-    except (ValueError, TypeError, InvalidSignature):
+        root_cert.public_key().verify(
+            certificate.signature,
+            certificate.tbs_certificate_bytes,
+            padding.PKCS1v15(),
+            certificate.signature_hash_algorithm,
+        )
+    except (InvalidSignature, ValueError, TypeError):
         raise ValueError("Certificate was not issued by the trusted Root CA")
 
     # 2. Belongs to the expected user
